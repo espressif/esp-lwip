@@ -1256,6 +1256,18 @@ ip6_output_if_src(struct pbuf *p, const ip6_addr_t *src, const ip6_addr_t *dest,
   LWIP_DEBUGF(IP6_DEBUG, ("ip6_output_if: %c%c%"U16_F"\n", netif->name[0], netif->name[1], (u16_t)netif->num));
   ip6_debug_print(p);
 
+#ifdef LWIP_HOOK_IP6_OUTPUT
+  {
+    /* Called after the IPv6 header is in place. On non-ERR_OK, do not free p:
+     * many callers always pbuf_free() after ip6_output_if*() regardless of
+     * the returned error (freeing here would double-free). */
+    err_t hook_err = LWIP_HOOK_IP6_OUTPUT(p, src, dest, hl, tc, nexth, netif);
+    if (hook_err != ERR_OK) {
+      return hook_err;
+    }
+  }
+#endif /* LWIP_HOOK_IP6_OUTPUT */
+
 #if ENABLE_LOOPBACK
   {
     int i;

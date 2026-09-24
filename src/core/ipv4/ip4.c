@@ -1058,6 +1058,22 @@ ip4_output_if_opt_src(struct pbuf *p, const ip4_addr_t *src, const ip4_addr_t *d
   LWIP_DEBUGF(IP_DEBUG, ("ip4_output_if: %c%c%"U16_F"\n", netif->name[0], netif->name[1], (u16_t)netif->num));
   ip4_debug_print(p);
 
+#ifdef LWIP_HOOK_IP4_OUTPUT
+  {
+    /* Called after the IPv4 header is in place. On non-ERR_OK, do not free p:
+     * many callers always pbuf_free() after ip4_output_if*() regardless of
+     * the returned error (freeing here would double-free). */
+#if IP_OPTIONS_SEND
+    err_t hook_err = LWIP_HOOK_IP4_OUTPUT(p, src, dest, ttl, tos, proto, netif, ip_options, optlen);
+#else
+    err_t hook_err = LWIP_HOOK_IP4_OUTPUT(p, src, dest, ttl, tos, proto, netif, NULL, 0);
+#endif
+    if (hook_err != ERR_OK) {
+      return hook_err;
+    }
+  }
+#endif /* LWIP_HOOK_IP4_OUTPUT */
+
 #if ENABLE_LOOPBACK
 #if ESP_LWIP && IP_NAPT
   /* doesn't work for external wifi interfaces */

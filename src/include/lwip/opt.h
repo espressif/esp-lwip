@@ -3020,6 +3020,34 @@
 #endif
 
 /**
+ * LWIP_HOOK_IP4_OUTPUT(pbuf, src, dest, ttl, tos, proto, netif, ip_options, optlen):
+ * Called from ip4_output_if_src() / ip4_output_if_opt_src() (IPv4) after the
+ * IPv4 header has been constructed (or after validating an included header when
+ * dest == LWIP_IP_HDRINCL), and before loopback / fragmentation / netif->output().
+ * Signature:\code{.c}
+ *   err_t my_hook(struct pbuf *p, const ip4_addr_t *src, const ip4_addr_t *dest,
+ *                 u8_t ttl, u8_t tos, u8_t proto, struct netif *netif,
+ *                 void *ip_options, u16_t optlen);
+ * \endcode
+ * Arguments:
+ * - p: packet about to be sent (p->payload points to the IPv4 header)
+ * - src, dest, ttl, tos, proto: values used for this transmission
+ * - netif: outgoing network interface
+ * - ip_options, optlen: IP options passed to ip4_output_if_opt*_src(), or
+ *   (NULL, 0) when IP options are not used / not compiled in
+ * Return values:
+ * - ERR_OK: continue sending the packet as normal
+ * - != ERR_OK: abort sending and return this error to the caller
+ *
+ * ATTENTION: Do NOT free 'p' from this hook. Many lwIP callers always call
+ * pbuf_free() after ip4_output_if*() regardless of the returned error code;
+ * freeing here can cause a double-free heap corruption.
+ */
+#ifdef __DOXYGEN__
+#define LWIP_HOOK_IP4_OUTPUT(pbuf, src, dest, ttl, tos, proto, netif, ip_options, optlen)
+#endif
+
+/**
  * LWIP_HOOK_IP4_ROUTE(dest):
  * Called from ip_route() (IPv4)
  * Signature:\code{.c}
@@ -3112,6 +3140,31 @@
  */
 #ifdef __DOXYGEN__
 #define LWIP_HOOK_IP6_INPUT(pbuf, input_netif)
+#endif
+
+/**
+ * LWIP_HOOK_IP6_OUTPUT(pbuf, src, dest, hl, tc, nexth, netif):
+ * Called from ip6_output_if_src() (IPv6) after the IPv6 header has been
+ * constructed (or after reading an included header when dest == LWIP_IP_HDRINCL),
+ * and before loopback / fragmentation / netif->output_ip6().
+ * Signature:\code{.c}
+ *   err_t my_hook(struct pbuf *p, const ip6_addr_t *src, const ip6_addr_t *dest,
+ *                 u8_t hl, u8_t tc, u8_t nexth, struct netif *netif);
+ * \endcode
+ * Arguments:
+ * - p: packet about to be sent (p->payload points to the IPv6 header)
+ * - src, dest, hl, tc, nexth: values used for this transmission
+ * - netif: outgoing network interface
+ * Return values:
+ * - ERR_OK: continue sending the packet as normal
+ * - != ERR_OK: abort sending and return this error to the caller
+ *
+ * ATTENTION: Do NOT free 'p' from this hook. Many lwIP callers always call
+ * pbuf_free() after ip6_output_if*() regardless of the returned error code;
+ * freeing here can cause a double-free heap corruption.
+ */
+#ifdef __DOXYGEN__
+#define LWIP_HOOK_IP6_OUTPUT(pbuf, src, dest, hl, tc, nexth, netif)
 #endif
 
 /**
