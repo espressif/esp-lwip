@@ -85,13 +85,12 @@
 #include <string.h>
 
 #if ESP_LWIP_DHCP_FINE_TIMERS_ONDEMAND
-#include <stdbool.h>
 #define ESP_LWIP_DHCP_FINE_TIMER_START_ONCE(netif, dhcp) if(!dhcp->fine_timer_enabled) { \
         sys_timeout(DHCP_FINE_TIMER_MSECS, dhcp_fine_timeout_cb, (void *)netif); \
-        dhcp->fine_timer_enabled = true;}
+        dhcp->fine_timer_enabled = 1;}
 #define ESP_LWIP_DHCP_FINE_CLOSE(netif, dhcp) if(dhcp->fine_timer_enabled) { \
         sys_untimeout(dhcp_fine_timeout_cb, (void *)netif); \
-        dhcp->fine_timer_enabled = false;}
+        dhcp->fine_timer_enabled = 0;}
 #else
 #define ESP_LWIP_DHCP_FINE_TIMER_START_ONCE(netif, dhcp)
 #define ESP_LWIP_DHCP_FINE_CLOSE(netif, dhcp)
@@ -610,12 +609,12 @@ dhcp_fine_tmr(void)
       }
 #if ESP_LWIP_DHCP_FINE_TIMERS_ONDEMAND
       if (tmr_restart) {
-        if (dhcp->fine_timer_enabled == true) {
+        if (dhcp->fine_timer_enabled) {
           sys_timeout(DHCP_FINE_TIMER_MSECS, dhcp_fine_timeout_cb, (void *)netif);
         }
       } else {
         sys_untimeout(dhcp_fine_timeout_cb, (void *)netif);
-        dhcp->fine_timer_enabled = false;
+        dhcp->fine_timer_enabled = 0;
       }
 #endif
     }
