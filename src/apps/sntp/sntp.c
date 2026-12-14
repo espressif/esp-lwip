@@ -227,6 +227,10 @@ static u8_t sntp_opmode;
 
 /** The UDP pcb used by the SNTP client */
 static struct udp_pcb *sntp_pcb;
+#if SNTP_SERVER_DNS
+/** Generation counter to ignore stale DNS callbacks after sntp_stop() */
+static mem_ptr_t sntp_dns_gen;
+#endif /* SNTP_SERVER_DNS */
 /** Names/Addresses of servers */
 struct sntp_server {
 #if SNTP_SERVER_DNS
@@ -565,6 +569,10 @@ sntp_send_request(const ip_addr_t *server_addr)
 
   LWIP_ASSERT("server_addr != NULL", server_addr != NULL);
 
+  if (sntp_pcb == NULL) {
+    return;
+  }
+
   p = pbuf_alloc(PBUF_TRANSPORT, SNTP_MSG_LEN, PBUF_RAM);
   if (p != NULL) {
     struct sntp_msg *sntpmsg = (struct sntp_msg *)p->payload;
@@ -603,7 +611,10 @@ static void
 sntp_dns_found(const char *hostname, const ip_addr_t *ipaddr, void *arg)
 {
   LWIP_UNUSED_ARG(hostname);
-  LWIP_UNUSED_ARG(arg);
+
+  if ((sntp_pcb == NULL) || ((mem_ptr_t)arg != sntp_dns_gen)) {
+    return;
+  }
 
   if (ipaddr != NULL) {
     /* Address resolved, send request */
@@ -637,7 +648,7 @@ sntp_request(void *arg)
     /* always resolve the name and rely on dns-internal caching & timeout */
     ip_addr_set_zero(&sntp_servers[sntp_current_server].addr);
     err = dns_gethostbyname(sntp_servers[sntp_current_server].name, &sntp_server_address,
-                            sntp_dns_found, NULL);
+                            sntp_dns_found, (void *)sntp_dns_gen);
     if (err == ERR_INPROGRESS) {
       /* DNS request sent, wait for sntp_dns_found being called */
       LWIP_DEBUGF(SNTP_DEBUG_STATE, ("sntp_request: Waiting for server address to be resolved.\n"));
@@ -712,6 +723,11 @@ void
 sntp_stop(void)
 {
   LWIP_ASSERT_CORE_LOCKED();
+  sys_untimeout(sntp_request, NULL);
+  sys_untimeout(sntp_try_next_server, NULL);
+#if SNTP_SERVER_DNS
+  sntp_dns_gen++;
+#endif /* SNTP_SERVER_DNS */
   if (sntp_pcb != NULL) {
 #if SNTP_MONITOR_SERVER_REACHABILITY
     u8_t i;
@@ -719,8 +735,6 @@ sntp_stop(void)
       sntp_servers[i].reachability = 0;
     }
 #endif /* SNTP_MONITOR_SERVER_REACHABILITY */
-    sys_untimeout(sntp_request, NULL);
-    sys_untimeout(sntp_try_next_server, NULL);
     udp_remove(sntp_pcb);
     sntp_pcb = NULL;
   }
