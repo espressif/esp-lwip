@@ -93,6 +93,10 @@
 #include "lwip/nd6.h"
 #endif
 
+#ifdef LWIP_HOOK_FILENAME
+#include LWIP_HOOK_FILENAME
+#endif
+
 #if LWIP_NETIF_STATUS_CALLBACK
 #define NETIF_STATUS_CALLBACK(n) do{ if (n->status_callback) { (n->status_callback)(n); }}while(0)
 #else
@@ -1569,7 +1573,13 @@ netif_create_ip6_linklocal_address(struct netif *netif, u8_t from_mac_48bit)
   ip_2_ip6(&netif->ip6_addr[0])->addr[1] = 0;
 
   /* Generate interface ID. */
-  if (from_mac_48bit) {
+#if LWIP_IPV6_RFC7217 && defined(LWIP_HOOK_IP6_RFC7217_GEN_IID)
+  netif->ip6_dad_counter[0] = 0;
+  if (LWIP_HOOK_IP6_RFC7217_GEN_IID(netif, netif_ip6_addr(netif, 0), 0,
+                                    &ip_2_ip6(&netif->ip6_addr[0])->addr[2]) != ERR_OK)
+#endif /* LWIP_IPV6_RFC7217 */
+  {
+    if (from_mac_48bit) {
     /* Assume hwaddr is a 48-bit IEEE 802 MAC. Convert to EUI-64 address. Complement Group bit. */
     ip_2_ip6(&netif->ip6_addr[0])->addr[2] = lwip_htonl((((u32_t)(netif->hwaddr[0] ^ 0x02)) << 24) |
         ((u32_t)(netif->hwaddr[1]) << 16) |
@@ -1591,6 +1601,7 @@ netif_create_ip6_linklocal_address(struct netif *netif, u8_t from_mac_48bit)
       }
       ip_2_ip6(&netif->ip6_addr[0])->addr[addr_index] |= lwip_htonl(((u32_t)(netif->hwaddr[netif->hwaddr_len - i - 1])) << (8 * (i & 0x03)));
     }
+  }
   }
 
   /* Set a link-local zone. Even though the zone is implied by the owning
