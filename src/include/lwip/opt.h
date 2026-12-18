@@ -2580,6 +2580,23 @@
 #endif
 
 /**
+ * LWIP_IPV6_RFC7217==1: Enable RFC 7217 semantically opaque Interface
+ * Identifiers for SLAAC instead of EUI-64 MAC-derived identifiers.
+ * Requires LWIP_HOOK_IP6_RFC7217_GEN_IID to be defined by the port.
+ */
+#if !defined LWIP_IPV6_RFC7217 || defined __DOXYGEN__
+#define LWIP_IPV6_RFC7217               0
+#endif
+
+/**
+ * LWIP_IPV6_RFC7217_IDGEN_RETRIES: Number of DAD collision retries before
+ * marking an RFC 7217 generated address as duplicated (RFC 7217 Section 5).
+ */
+#if !defined LWIP_IPV6_RFC7217_IDGEN_RETRIES || defined __DOXYGEN__
+#define LWIP_IPV6_RFC7217_IDGEN_RETRIES 3
+#endif
+
+/**
  * LWIP_IPV6_ADDRESS_LIFETIMES==1: Keep valid and preferred lifetimes for each
  * IPv6 address. Required for LWIP_IPV6_AUTOCONFIG. May still be enabled
  * otherwise, in which case the application may assign address lifetimes with

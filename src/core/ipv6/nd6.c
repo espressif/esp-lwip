@@ -174,6 +174,21 @@ static void nd6_send_q(s8_t i);
 static void
 nd6_duplicate_addr_detected(struct netif *netif, s8_t addr_idx)
 {
+#if LWIP_IPV6_RFC7217 && defined(LWIP_HOOK_IP6_RFC7217_GEN_IID)
+  if (ip6_addr_istentative(netif_ip6_addr_state(netif, addr_idx)) &&
+      netif->ip6_dad_counter[addr_idx] < LWIP_IPV6_RFC7217_IDGEN_RETRIES) {
+    ip6_addr_t retry_addr;
+    netif->ip6_dad_counter[addr_idx]++;
+    ip6_addr_copy(retry_addr, *netif_ip6_addr(netif, addr_idx));
+    if (LWIP_HOOK_IP6_RFC7217_GEN_IID(netif, &retry_addr,
+                                      netif->ip6_dad_counter[addr_idx],
+                                      &retry_addr.addr[2]) == ERR_OK) {
+      netif_ip6_addr_set(netif, addr_idx, &retry_addr);
+      netif_ip6_addr_set_state(netif, addr_idx, IP6_ADDR_TENTATIVE);
+      return;
+    }
+  }
+#endif /* LWIP_IPV6_RFC7217 */
 
   /* Mark the address as duplicate, but leave its lifetimes alone. If this was
    * a manually assigned address, it will remain in existence as duplicate, and
@@ -182,7 +197,7 @@ nd6_duplicate_addr_detected(struct netif *netif, s8_t addr_idx)
    * expiration rules, and thus disappear once its valid lifetime expires. */
   netif_ip6_addr_set_state(netif, addr_idx, IP6_ADDR_DUPLICATED);
 
-#if LWIP_IPV6_AUTOCONFIG
+#if LWIP_IPV6_AUTOCONFIG && !LWIP_IPV6_RFC7217
   /* If the affected address was the link-local address that we use to generate
    * all other addresses, then we should not continue to use those derived
    * addresses either, so mark them as duplicate as well. For autoconfig-only
@@ -197,7 +212,7 @@ nd6_duplicate_addr_detected(struct netif *netif, s8_t addr_idx)
       }
     }
   }
-#endif /* LWIP_IPV6_AUTOCONFIG */
+#endif /* LWIP_IPV6_AUTOCONFIG && !LWIP_IPV6_RFC7217 */
 }
 
 #if LWIP_IPV6_AUTOCONFIG
@@ -279,8 +294,20 @@ nd6_process_autoconfig_prefix(struct netif *netif,
    * all. As a side effect, find a free slot. Note that we cannot use
    * netif_add_ip6_address() here, as it would return ERR_OK if the address
    * already did exist, resulting in that address being given lifetimes. */
+#if LWIP_IPV6_RFC7217 && defined(LWIP_HOOK_IP6_RFC7217_GEN_IID)
+  {
+    u32_t iid[2];
+    if (LWIP_HOOK_IP6_RFC7217_GEN_IID(netif, prefix_addr, 0, iid) == ERR_OK) {
+      IP6_ADDR(&ip6addr, prefix_addr->addr[0], prefix_addr->addr[1], iid[0], iid[1]);
+    } else {
+      IP6_ADDR(&ip6addr, prefix_addr->addr[0], prefix_addr->addr[1],
+        netif_ip6_addr(netif, 0)->addr[2], netif_ip6_addr(netif, 0)->addr[3]);
+    }
+  }
+#else
   IP6_ADDR(&ip6addr, prefix_addr->addr[0], prefix_addr->addr[1],
     netif_ip6_addr(netif, 0)->addr[2], netif_ip6_addr(netif, 0)->addr[3]);
+#endif /* LWIP_IPV6_RFC7217 */
   ip6_addr_assign_zone(&ip6addr, IP6_UNICAST, netif);
 
   free_idx = 0;
@@ -299,6 +326,9 @@ nd6_process_autoconfig_prefix(struct netif *netif,
 
   /* Assign the new address to the interface. */
   ip_addr_copy_from_ip6(netif->ip6_addr[free_idx], ip6addr);
+#if LWIP_IPV6_RFC7217
+  netif->ip6_dad_counter[free_idx] = 0;
+#endif /* LWIP_IPV6_RFC7217 */
   netif_ip6_addr_set_valid_life(netif, free_idx, valid_life);
   netif_ip6_addr_set_pref_life(netif, free_idx, pref_life);
   netif_ip6_addr_set_state(netif, free_idx, IP6_ADDR_TENTATIVE);
