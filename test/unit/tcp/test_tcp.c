@@ -1721,11 +1721,13 @@ START_TEST(test_tcp_write_pbuf_size)
   EXPECT(pcb->unsent->len == 100);
 #if TCP_OVERSIZE
   EXPECT(pcb->unsent_oversize == TCP_MSS - 100);
+#endif /* TCP_OVERSIZE */
   err = tcp_write(pcb, &tx_data[100], 100, TCP_WRITE_FLAG_COPY);
   EXPECT(err == ERR_OK);
   EXPECT_RET(pcb->unsent != NULL);
   EXPECT(pcb->unsent->next == NULL);
   EXPECT(pcb->unsent->len == 200);
+#if TCP_OVERSIZE
   EXPECT(pcb->unsent->p->next == NULL);
   EXPECT(pcb->unsent_oversize == TCP_MSS - 200);
 #endif /* TCP_OVERSIZE */
