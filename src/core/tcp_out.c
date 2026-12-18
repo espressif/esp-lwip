@@ -235,13 +235,6 @@ tcp_pbuf_prealloc(pbuf_layer layer, u16_t length, u16_t max_length,
   LWIP_ASSERT("tcp_pbuf_prealloc: invalid oversize", oversize != NULL);
   LWIP_ASSERT("tcp_pbuf_prealloc: invalid pcb", pcb != NULL);
 
-#if LWIP_NETIF_TX_SINGLE_PBUF
-  LWIP_UNUSED_ARG(max_length);
-  LWIP_UNUSED_ARG(pcb);
-  LWIP_UNUSED_ARG(apiflags);
-  LWIP_UNUSED_ARG(first_seg);
-  alloc = max_length;
-#else /* LWIP_NETIF_TX_SINGLE_PBUF */
   if (length < max_length) {
     /* Should we allocate an oversized pbuf, or just the minimum
      * length required? If tcp_write is going to be called again
@@ -253,16 +246,20 @@ tcp_pbuf_prealloc(pbuf_layer layer, u16_t length, u16_t max_length,
      * Did the user set TCP_WRITE_FLAG_MORE?
      *
      * Will the Nagle algorithm defer transmission of this segment?
+     *
+     * With LWIP_NETIF_TX_SINGLE_PBUF, is data already queued? Then this
+     * segment waits behind it, and as tcp_write cannot chain a pbuf onto
+     * a queued segment (phase 2), only its oversize can take later writes.
      */
     if ((apiflags & TCP_WRITE_FLAG_MORE) ||
         (!(pcb->flags & TF_NODELAY) &&
          (!first_seg ||
           pcb->unsent != NULL ||
-          pcb->unacked != NULL))) {
+          pcb->unacked != NULL)) ||
+        (LWIP_NETIF_TX_SINGLE_PBUF && (pcb->unsent != NULL))) {
       alloc = LWIP_MIN(max_length, LWIP_MEM_ALIGN_SIZE(TCP_OVERSIZE_CALC_LENGTH(length)));
     }
   }
-#endif /* LWIP_NETIF_TX_SINGLE_PBUF */
   p = pbuf_alloc(layer, alloc, PBUF_RAM);
   if (p == NULL) {
     return NULL;

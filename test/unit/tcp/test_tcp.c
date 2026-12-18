@@ -1667,6 +1667,150 @@ START_TEST(test_tcp_persist_split)
 }
 END_TEST
 
+/** tcp_write sizes a new segment's pbuf to the data when the segment goes out
+ * at once and oversizes it when more data may join it. With
+ * LWIP_NETIF_TX_SINGLE_PBUF a segment queued behind unsent data is oversized
+ * too, since tcp_write cannot chain pbufs onto queued segments there. */
+START_TEST(test_tcp_write_pbuf_size)
+{
+  struct netif netif;
+  struct test_tcp_txcounters txcounters;
+  struct test_tcp_counters counters;
+  struct tcp_pcb *pcb;
+  struct pbuf *p;
+  err_t err;
+  LWIP_UNUSED_ARG(_i);
+
+  test_tcp_init_netif(&netif, &txcounters, &test_local_ip, &test_netmask);
+  memset(&counters, 0, sizeof(counters));
+
+  tcp_ticks = SEQNO1 - ISS;
+  pcb = test_tcp_new_counters_pcb(&counters);
+  EXPECT_RET(pcb != NULL);
+  tcp_set_state(pcb, ESTABLISHED, &test_local_ip, &test_remote_ip, TEST_LOCAL_PORT, TEST_REMOTE_PORT);
+  pcb->mss = TCP_MSS;
+  pcb->cwnd = 3 * TCP_MSS;
+  pcb->snd_wnd = 3 * TCP_MSS;
+  pcb->snd_wnd_max = 3 * TCP_MSS;
+  tcp_nagle_disable(pcb);
+
+  /* Nagle off and nothing queued: the segment goes out at once, so its pbuf
+     holds just the data */
+  err = tcp_write(pcb, &tx_data[0], 100, TCP_WRITE_FLAG_COPY);
+  EXPECT(err == ERR_OK);
+  EXPECT_RET(pcb->unsent != NULL);
+  EXPECT(pcb->unsent->len == 100);
+#if TCP_OVERSIZE
+  EXPECT(pcb->unsent_oversize == 0);
+#endif /* TCP_OVERSIZE */
+  err = tcp_output(pcb);
+  EXPECT(err == ERR_OK);
+  EXPECT(pcb->unsent == NULL);
+  EXPECT(txcounters.num_tx_calls == 1);
+  EXPECT(txcounters.num_tx_bytes == 100 + 40U);
+  p = tcp_create_rx_segment_wnd(pcb, NULL, 0, 0, 100, TCP_ACK, 3 * TCP_MSS);
+  test_tcp_input(p, &netif);
+  EXPECT(pcb->unacked == NULL);
+  memset(&txcounters, 0, sizeof(txcounters));
+
+  /* TCP_WRITE_FLAG_MORE: more data follows, so the pbuf gets room for it
+     (TCP_OVERSIZE is TCP_MSS here) and the next write fills that room */
+  err = tcp_write(pcb, &tx_data[0], 100, TCP_WRITE_FLAG_COPY | TCP_WRITE_FLAG_MORE);
+  EXPECT(err == ERR_OK);
+  EXPECT_RET(pcb->unsent != NULL);
+  EXPECT(pcb->unsent->len == 100);
+#if TCP_OVERSIZE
+  EXPECT(pcb->unsent_oversize == TCP_MSS - 100);
+#endif /* TCP_OVERSIZE */
+  err = tcp_write(pcb, &tx_data[100], 100, TCP_WRITE_FLAG_COPY);
+  EXPECT(err == ERR_OK);
+  EXPECT_RET(pcb->unsent != NULL);
+  EXPECT(pcb->unsent->next == NULL);
+  EXPECT(pcb->unsent->len == 200);
+#if TCP_OVERSIZE
+  EXPECT(pcb->unsent->p->next == NULL);
+  EXPECT(pcb->unsent_oversize == TCP_MSS - 200);
+#endif /* TCP_OVERSIZE */
+  err = tcp_output(pcb);
+  EXPECT(err == ERR_OK);
+  EXPECT(pcb->unsent == NULL);
+  EXPECT(txcounters.num_tx_calls == 1);
+  EXPECT(txcounters.num_tx_bytes == 200 + 40U);
+  p = tcp_create_rx_segment_wnd(pcb, NULL, 0, 0, 200, TCP_ACK, 3 * TCP_MSS);
+  test_tcp_input(p, &netif);
+  EXPECT(pcb->unacked == NULL);
+  memset(&txcounters, 0, sizeof(txcounters));
+
+  /* Nagle off, three writes before tcp_output: the first segment is exact.
+     Without LWIP_NETIF_TX_SINGLE_PBUF the later writes are chained onto it;
+     with it they cannot be, so the second segment is oversized and the third
+     write fills that room instead of starting a third segment */
+  err = tcp_write(pcb, &tx_data[0], 100, TCP_WRITE_FLAG_COPY);
+  EXPECT(err == ERR_OK);
+  err = tcp_write(pcb, &tx_data[100], 100, TCP_WRITE_FLAG_COPY);
+  EXPECT(err == ERR_OK);
+  err = tcp_write(pcb, &tx_data[200], 100, TCP_WRITE_FLAG_COPY);
+  EXPECT(err == ERR_OK);
+  EXPECT_RET(pcb->unsent != NULL);
+#if LWIP_NETIF_TX_SINGLE_PBUF
+  EXPECT(pcb->unsent->len == 100);
+  EXPECT_RET(pcb->unsent->next != NULL);
+  EXPECT(pcb->unsent->next->next == NULL);
+  EXPECT(pcb->unsent->next->len == 200);
+  EXPECT(pcb->unsent->next->p->next == NULL);
+#if TCP_OVERSIZE
+  EXPECT(pcb->unsent_oversize == TCP_MSS - 200);
+#endif /* TCP_OVERSIZE */
+#else /* LWIP_NETIF_TX_SINGLE_PBUF */
+  EXPECT(pcb->unsent->next == NULL);
+  EXPECT(pcb->unsent->len == 300);
+#if TCP_OVERSIZE
+  EXPECT(pcb->unsent_oversize == 0);
+#endif /* TCP_OVERSIZE */
+#endif /* LWIP_NETIF_TX_SINGLE_PBUF */
+  err = tcp_output(pcb);
+  EXPECT(err == ERR_OK);
+  EXPECT(pcb->unsent == NULL);
+  EXPECT(txcounters.num_tx_bytes == 300 + txcounters.num_tx_calls * 40U);
+  p = tcp_create_rx_segment_wnd(pcb, NULL, 0, 0, 300, TCP_ACK, 3 * TCP_MSS);
+  test_tcp_input(p, &netif);
+  EXPECT(pcb->unacked == NULL);
+  memset(&txcounters, 0, sizeof(txcounters));
+
+  /* Nagle on: the first segment of an idle connection goes out at once and is
+     exact; a write while it is unacknowledged is held back, so that segment
+     gets room for the writes Nagle holds back after it */
+  tcp_nagle_enable(pcb);
+  err = tcp_write(pcb, &tx_data[0], 100, TCP_WRITE_FLAG_COPY);
+  EXPECT(err == ERR_OK);
+  EXPECT_RET(pcb->unsent != NULL);
+  EXPECT(pcb->unsent->len == 100);
+#if TCP_OVERSIZE
+  EXPECT(pcb->unsent_oversize == 0);
+#endif /* TCP_OVERSIZE */
+  err = tcp_output(pcb);
+  EXPECT(err == ERR_OK);
+  EXPECT(pcb->unsent == NULL);
+  EXPECT(pcb->unacked != NULL);
+  err = tcp_write(pcb, &tx_data[100], 100, TCP_WRITE_FLAG_COPY);
+  EXPECT(err == ERR_OK);
+  EXPECT_RET(pcb->unsent != NULL);
+  EXPECT(pcb->unsent->len == 100);
+#if TCP_OVERSIZE
+  EXPECT(pcb->unsent_oversize == TCP_MSS - 100);
+#endif /* TCP_OVERSIZE */
+
+  /* ensure no errors have been recorded */
+  EXPECT(counters.err_calls == 0);
+  EXPECT(counters.last_err == ERR_OK);
+
+  /* make sure the pcb is freed */
+  EXPECT_RET(MEMP_STATS_GET(used, MEMP_TCP_PCB) == 1);
+  tcp_abort(pcb);
+  EXPECT_RET(MEMP_STATS_GET(used, MEMP_TCP_PCB) == 0);
+}
+END_TEST
+
 /** Create the suite including all tests for this module */
 Suite *
 tcp_suite(void)
@@ -1692,7 +1836,8 @@ tcp_suite(void)
     TESTFUNC(test_tcp_rto_timeout_syn_sent_link_down),
     TESTFUNC(test_tcp_zwp_timeout),
     TESTFUNC(test_tcp_zwp_timeout_link_down),
-    TESTFUNC(test_tcp_persist_split)
+    TESTFUNC(test_tcp_persist_split),
+    TESTFUNC(test_tcp_write_pbuf_size)
   };
   return create_suite("TCP", tests, sizeof(tests)/sizeof(testfunc), tcp_setup, tcp_teardown);
 }
